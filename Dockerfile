@@ -26,7 +26,7 @@ COPY --from=builder /usr/local/bin/imapfilter /usr/local/bin/imapfilter
 COPY --from=builder /usr/local/share/imapfilter /usr/local/share/imapfilter
 COPY --from=builder /usr/local/man /usr/local/man
 
-RUN apk --no-cache add lua lua-dev openssl pcre git
+RUN apk --no-cache add lua lua-dev openssl pcre git openssh-client
 
 COPY --chown=imapfilter: --chmod=a+x entrypoint.sh /entrypoint.sh
 

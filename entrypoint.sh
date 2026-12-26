@@ -1,5 +1,10 @@
 #!/usr/bin/env sh
 
+if [ -n "$GIT_SSH_KEY" ]; then
+    # StrictHostKeyChecking=accept-new trusts new hosts automatically
+    export GIT_SSH_COMMAND="ssh -i $GIT_SSH_KEY -o StrictHostKeyChecking=accept-new "
+fi
+
 vcs_token() {
     if [ -n "$GIT_TOKEN_RAW" ]; then
         echo "$GIT_TOKEN_RAW"
@@ -26,6 +31,12 @@ vcs_target_base() {
 }
 
 vcs_uri() {
+    # if a deploy key is set the git target doesn't need to be re-parsed.
+    if [ -n "$GIT_SSH_KEY" ]; then
+        echo "$GIT_TARGET"
+        return
+    fi
+
     s="$(vcs_target_protocol)://"
     if [ -n "$GIT_USER" ]; then
         # https://user
@@ -61,7 +72,10 @@ vcs_uri() {
 }
 
 config_in_vcs() {
-    [ -n "$(vcs_token)" ] && [ -n "$GIT_TARGET" ]
+    if [ -z "$(vcs_token)" ] && [ -z "$GIT_SSH_KEY" ]; then
+        return 1
+    fi
+    [ -n "$GIT_TARGET" ]
 }
 
 config_target_base="${IMAPFILTER_CONFIG_BASE:-/opt/imapfilter/config}"

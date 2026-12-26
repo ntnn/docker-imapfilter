@@ -1,0 +1,14 @@
+# config is cloned over ssh with the deploy key
+[!exec:sshd] skip 'sshd required'
+env IMAPFILTER_CONFIG_BASE=$WORK/clone
+env IMAPFILTER_CONFIG=config.lua
+env FAKE_IMAPFILTER_MODE=exit1
+sshserve upstream
+! exec sh $ENTRYPOINT
+stdout '>>> Config has not been cloned yet, cloning'
+cmp clone/config.lua upstream/config.lua
+grep '^start pid=\d+ cwd='${WORK@R}'/clone ' imapfilter.log
+exists known_hosts
+
+-- upstream/config.lua --
+-- initial

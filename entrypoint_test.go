@@ -6,13 +6,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,6 +28,9 @@ import (
 const (
 	fakeLogEnv  = "FAKE_IMAPFILTER_LOG"
 	fakeModeEnv = "FAKE_IMAPFILTER_MODE"
+
+	// sshKnownHostsEnv points the ssh wrapper at a per-script known hosts file.
+	sshKnownHostsEnv = "SSH_KNOWN_HOSTS"
 
 	// fakeBlockTimeout bounds a blocking fake if orphan detection fails.
 	fakeBlockTimeout = 30 * time.Second
@@ -41,6 +47,7 @@ var fakeStartRe = regexp.MustCompile(`(?m)^start pid=(\d+) `)
 func TestMain(m *testing.M) {
 	testscript.Main(m, map[string]func(){
 		"imapfilter": func() { os.Exit(runFakeImapfilter()) },
+		"ssh":        func() { os.Exit(runSSH()) },
 	})
 }
 
@@ -61,6 +68,7 @@ func TestEntrypoint(t *testing.T) {
 			env.Setenv("IMAPFILTER_CONFIG_BASE", filepath.Join(env.WorkDir, "config"))
 			env.Setenv("IMAPFILTER_SLEEP", "0.1")
 			env.Setenv(fakeLogEnv, filepath.Join(env.WorkDir, "imapfilter.log"))
+			env.Setenv(sshKnownHostsEnv, filepath.Join(env.WorkDir, "known_hosts"))
 			env.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 			env.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 			env.Setenv("GIT_TERMINAL_PROMPT", "0")
@@ -70,6 +78,7 @@ func TestEntrypoint(t *testing.T) {
 			"waitfor":   cmdWaitfor,
 			"alive":     cmdAlive,
 			"gitserve":  cmdGitserve,
+			"sshserve":  cmdSSHserve,
 			"gitcommit": cmdGitcommit,
 		},
 	})
@@ -258,6 +267,108 @@ func cmdGitserve(ts *testscript.TestScript, neg bool, args []string) {
 
 	ts.Setenv("GIT_TARGET", srv.URL+"/"+filepath.Base(dir)+"/.git")
 	ts.Setenv("GIT_TOKEN_RAW", "token")
+}
+
+// cmdSSHServe takes one argument, a directory to commit as a git repository and to serve over an sshd.
+// GIT_TARGET and GIT_SSH_KEY are configured to point at the sshd.
+// usage: sshserve dir
+func cmdSSHserve(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 1 {
+		ts.Fatalf("usage: sshserve dir")
+	}
+	dir := ts.MkAbs(args[0])
+	runGit(ts, dir, "init", "-q", "-b", "main")
+	gitCommitAll(ts, dir, "init")
+
+	// sshd refuses to start from a relative path
+	sshd, err := exec.LookPath("sshd")
+	ts.Check(err)
+
+	sshDir := ts.MkAbs("ssh")
+	ts.Check(os.Mkdir(sshDir, 0o700))
+	hostKey := filepath.Join(sshDir, "host_key")
+	clientKey := filepath.Join(sshDir, "client_key")
+	for _, key := range []string{hostKey, clientKey} {
+		out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput()
+		if err != nil {
+			ts.Fatalf("ssh-keygen: %v\n%s", err, out)
+		}
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ts.Check(err)
+	addr := ln.Addr().String()
+	ts.Check(ln.Close())
+	_, port, err := net.SplitHostPort(addr)
+	ts.Check(err)
+
+	cmd := exec.Command(sshd,
+		"-D",
+		"-f", os.DevNull,
+		"-E", filepath.Join(sshDir, "sshd.log"),
+		"-p", port,
+		"-o", "ListenAddress=127.0.0.1",
+		"-o", "HostKey="+hostKey,
+		"-o", "AuthorizedKeysFile="+clientKey+".pub",
+		"-o", "PidFile=none",
+		// the work dir sits below a world-writable temp dir
+		"-o", "StrictModes=no",
+	)
+	ts.Check(cmd.Start())
+	ts.Defer(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+
+	deadline := time.Now().Add(waitforTimeout)
+	for {
+		conn, err := net.Dial("tcp", addr)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			ts.Fatalf("timed out after %s waiting for sshd on %s: %v", waitforTimeout, addr, err)
+		}
+		time.Sleep(waitforInterval)
+	}
+
+	// an unprivileged sshd only accepts logins of its own user
+	self, err := user.Current()
+	ts.Check(err)
+	ts.Setenv("GIT_TARGET", "ssh://"+self.Username+"@"+addr+dir)
+	ts.Setenv("GIT_SSH_KEY", clientKey)
+}
+
+// runSSH execs the real ssh isolated from the user's ssh config and known hosts.
+func runSSH() int {
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	dirs := slices.DeleteFunc(filepath.SplitList(os.Getenv("PATH")), func(dir string) bool {
+		return dir == filepath.Dir(self)
+	})
+	if err := os.Setenv("PATH", strings.Join(dirs, string(filepath.ListSeparator))); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if ssh == self {
+		fmt.Fprintln(os.Stderr, "real ssh not found in PATH")
+		return 2
+	}
+
+	args := append([]string{"ssh", "-F", "none", "-o", "UserKnownHostsFile=" + os.Getenv(sshKnownHostsEnv)}, os.Args[1:]...)
+	if err := syscall.Exec(ssh, args, os.Environ()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	return 2
 }
 
 // cmdGitcommit commits all changes in dir.

@@ -110,11 +110,16 @@ GIT_TARGET=httsp://my.git.com/user/repo
 # (the .git suffix is optional)
 ```
 
-To authenticate set `GIT_USER` if your git server requires a username
+`GIT_USER` if your git server requires a username
 for your method of authentication.
 
-The password to authenticate with can be either set in a file pointed to
-by `GIT_TOKEN`, or directly in the `GIT_TOKEN_RAW` variable.
+To authenticate use either an ssh key (e.g. set as a deploy key in your
+configs repository) or password or token.
+
+For an ssh key put the filepath to the ssh key in `GIT_SSH_KEY`.
+
+For password or token authentication set either a filepath in
+`GIT_TOKEN` or plain text in the `GIT_TOKEN_RAW` variable.
 
 Note that git server authentication methods vary between the different
 providers. See your git provider's documentation for details.
@@ -136,5 +141,12 @@ GIT_TARGET=my.git.com/user/repo
 
 Substitute `GIT_TOKEN_RAW` with `GIT_TOKEN` if you want to read the
 token from a file.
+
+Or ssh:
+
+```bash
+GIT_SSH_KEY=/path/to/ssh/key
+GIT_TARGET=my.git.com/user/repo
+```
 
 [imapfilter]: https://github.com/lefcha/imapfilter

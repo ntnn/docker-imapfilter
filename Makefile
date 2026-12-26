@@ -1,4 +1,5 @@
 DOCKER ?= docker
+GO ?= go
 
 IMAPFILTER_COMMIT ?= d639e06dc205bd635de5a7432a1ac597e28a5b6c
 IMAPFILTER_TAG ?= v2.8.7
@@ -32,3 +33,6 @@ build-tag:
 		--build-arg imapfilter_spec=$(IMAPFILTER_TAG) \
 		$(addprefix -t ,$(TAG_REFS)) \
 		.
+
+test:
+	$(GO) test ./...

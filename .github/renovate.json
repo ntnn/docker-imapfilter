@@ -3,6 +3,26 @@
   "extends": [
     "local>ntnn/renovate-config"
   ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "bump imapfilter master commit in image build",
+      "fileMatch": ["^Makefile$"],
+      "matchStrings": ["IMAPFILTER_COMMIT\\s*[?:]?=\\s*(?<currentDigest>[a-f0-9]{40})"],
+      "currentValueTemplate": "master",
+      "depNameTemplate": "lefcha/imapfilter",
+      "packageNameTemplate": "https://github.com/lefcha/imapfilter",
+      "datasourceTemplate": "git-refs"
+    },
+    {
+      "customType": "regex",
+      "description": "bump imapfilter tag in image build",
+      "fileMatch": ["^Makefile$"],
+      "matchStrings": ["IMAPFILTER_TAG\\s*[?:]?=\\s*(?<currentValue>\\S+)"],
+      "depNameTemplate": "lefcha/imapfilter",
+      "datasourceTemplate": "github-tags"
+    }
+  ],
   "packageRules": [
     {
       "matchFileNames": ["imapmemserver.Dockerfile"],

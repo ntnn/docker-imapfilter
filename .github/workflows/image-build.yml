@@ -31,37 +31,11 @@ jobs:
           go-version-file: go.mod
       - run: go test ./...
 
-  grab-imapfilter-latest:
-    needs: lint
-    runs-on: ubuntu-latest
-    steps:
-      - id: imapfilter-latest-tag
-        run: |
-          # Can't find an endpoint that returns the latest tag - only
-          # the latest release. And since lefcha doesn't use GitHub's
-          # release feature the tags must be used.
-          tag="$(curl --location --silent https://api.github.com/repos/lefcha/imapfilter/tags | jq -r '.[].name' | head -1)"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-    outputs:
-      tag: ${{ steps.imapfilter-latest-tag.outputs.tag }}
-
   build:
-    needs: grab-imapfilter-latest
+    needs:
+      - lint
+      - test
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        include:
-          - flavor: |
-              latest=false
-              suffix=
-            args:
-              imapfilter_spec=master
-          - flavor: |
-              latest=false
-              suffix=-tag
-            args: |
-              imapfilter_spec=${{ needs.grab-imapfilter-latest.outputs.tag }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -72,19 +46,13 @@ jobs:
           image: tonistiigi/binfmt:qemu-v8.1.5
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        id: meta
-        with:
-          flavor: ${{ matrix.flavor }}
-          images: |
-            name=ntnn/imapfilter,enable=${{ github.repository == 'ntnn/docker-imapfilter' && github.ref == 'refs/heads/main' }}
-            name=ghcr.io/${{ github.repository }},enable=true
-          tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
-            type=ref,event=branch
-            type=ref,event=pr
-            type=sha
+      - run: make build-main COMMIT=$COMMIT
+        env:
+          COMMIT: ${{ github.sha }}
+
+      - run: make build-tag COMMIT=$COMMIT
+        env:
+          COMMIT: ${{ github.sha }}
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -100,12 +68,11 @@ jobs:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_TOKEN }}
 
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          tags: ${{ steps.meta.outputs.tags }}
-          push: true
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
-          build-args: ${{ matrix.args }}
+      - run: |
+          for ref in $(make print-IMAGES); do
+            docker push --all-tags "$ref"
+          done
+        if: ${{ github.repository == 'ntnn/docker-imapfilter' && github.ref == 'refs/heads/main' }}
 
       - uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5
         if: ${{ github.repository == 'ntnn/docker-imapfilter' && github.ref == 'refs/heads/main' }}

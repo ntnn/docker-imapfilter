@@ -35,6 +35,7 @@ jobs:
     needs:
       - lint
       - test
+
     runs-on: ubuntu-latest
 
     steps:
@@ -45,14 +46,6 @@ jobs:
           # https://github.com/docker/setup-qemu-action/issues/188
           image: tonistiigi/binfmt:qemu-v8.1.5
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - run: make build-main COMMIT=$COMMIT
-        env:
-          COMMIT: ${{ github.sha }}
-
-      - run: make build-tag COMMIT=$COMMIT
-        env:
-          COMMIT: ${{ github.sha }}
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -68,11 +61,11 @@ jobs:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_TOKEN }}
 
-      - run: |
-          for ref in $(make print-IMAGES); do
-            docker push --all-tags "$ref"
-          done
-        if: ${{ github.repository == 'ntnn/docker-imapfilter' && github.ref == 'refs/heads/main' }}
+      - run: make build-main build-tag
+        env:
+          IMAGES: ghcr.io/${{ github.repository }} ${{ github.repository == 'ntnn/docker-imapfilter' && 'ntnn/imapfilter' || '' }}
+          PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7
+          OUTPUT: ${{ github.ref == 'refs/heads/main' && '--push' || '' }}
 
       - uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5
         if: ${{ github.repository == 'ntnn/docker-imapfilter' && github.ref == 'refs/heads/main' }}

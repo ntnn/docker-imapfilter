@@ -24,12 +24,14 @@ BUILD_ARGS := $(OUTPUT) $(addprefix --platform ,$(PLATFORMS))
 
 # default first runs the tests and then builds an image with the latest
 # imapfilter release
+.PHONY: default
 default: test build
 
 print-%:
 	@echo ${$*}
 
 # build against latest master branch of imapfilter
+.PHONY: build-main
 build-main:
 	$(DOCKER) build $(BUILD_ARGS) \
 		--build-arg imapfilter_spec=$(IMAPFILTER_COMMIT) \
@@ -37,6 +39,7 @@ build-main:
 		.
 
 # build against the latest release of imapfilter
+.PHONY: build build-tag
 build: build-tag
 build-tag:
 	$(DOCKER) build $(BUILD_ARGS) \
@@ -45,5 +48,6 @@ build-tag:
 		.
 
 # run tests
+.PHONY: test
 test:
 	$(GO) test ./...
